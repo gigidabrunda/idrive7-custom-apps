@@ -72,6 +72,7 @@ class Engine {
         this.listeners = [];
         this.settings.onChange((k) => {
             if (k === 'show') this._evaluate();
+            if (k === 'clusterTarget') this.outputs.lastStatus = 0;
             if (/^def/.test(k) && this.matcher) this.matcher.setDefaults(this.defaults());
             if (this.active) this.outputs.update(this.view, Date.now());
             this._changed();
@@ -287,6 +288,7 @@ async function background(bg) {
  * A section's controls are greyed while Show on leaves its display out. Map: the data's date and licence. Info rows
  * read "Name: Value"; a row is written only when it changes, and only while the page shows. ASCII only. */
 const SHOW = ['cluster', 'hud', 'both', 'off'];
+const CL_TARGET = ['auto', 'map', 'panel'];
 const OVER = ['0', '5', '10', '15', '20'];
 const NOLIMIT = ['nothing', 'dashes'];
 const CAMS = ['warn', 'off'];
@@ -295,11 +297,19 @@ const FIXV = [0, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
 const SIZES = {
     hud: [64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144],
     map: [70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180],
+    panel: [70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180],
 };
-const STEP = { hud: 10, map: 20 };
-/** A section's place: the HUD's, or the cluster's (the phone map). */
-function placeOf(k) {
-    const target = k === 'hud' ? 'hud' : 'map', T = TARGETS[target];
+const STEP = { hud: 10, map: 20, panel: 20 };
+/** A section's place: the HUD's, or the cluster's (the phone map, or FullView panel). */
+function placeOf(k, engine, s) {
+    let target = 'hud';
+    if (k !== 'hud') {
+        const mode = s ? s.get('clusterTarget') : 'auto';
+        if (mode === 'panel') target = 'panel';
+        else if ((!mode || mode === 'auto') && engine && engine.outputs.diag().clusterTarget === 'panel') target = 'panel';
+        else target = 'map';
+    }
+    const T = TARGETS[target];
     return { target, show: k, size: T.size, x: T.x, y: T.y, def: T.def, sizes: SIZES[target], step: STEP[target], row: k === 'hud' ? 'SL_HUD' : 'SL_CL' };
 }
 
@@ -320,10 +330,15 @@ function signState(e, t) {
     if (show !== t && show !== 'both') return 'Off';
     if (!e.active) return e.enabled() ? 'Car off' : 'Off';
     if (!o.connected) return 'Unavailable (no cluster-render)';
-    if (t === 'cluster' && !o.mapBusy) return 'Waiting for the phone map';
+    if (t === 'cluster' && !o.clusterTarget) {
+        return (e.settings.get('clusterTarget') || 'auto') === 'panel'
+            ? 'Waiting for FullView panel'
+            : 'Waiting for the phone map';
+    }
     if (!e.view) return 'No limit to show';
     const st = o[t === 'cluster' ? 'cluster' : 'hud'];
-    return /^shown/.test(st) ? 'Shown' : /^waiting|^parked/.test(st) ? 'Waiting (' + st + ')' : 'Waiting';
+    const suffix = t === 'cluster' && o.clusterTarget === 'panel' ? ' (FullView)' : '';
+    return (/^shown/.test(st) ? 'Shown' : /^waiting|^parked/.test(st) ? 'Waiting (' + st + ')' : 'Waiting') + suffix;
 }
 
 /** How far a sign may move from its default place and stay on its display (outputs.js TARGETS). */
@@ -369,7 +384,7 @@ mgu.run({
 
         /** A display's section: its status row, size slider, position row and buttons (greyed while it is not chosen). */
         function renderPlace(k) {
-            const P = placeOf(k), R = P.row, slider = sliders[k], live = on(P);
+            const P = placeOf(k, engine, s), R = P.row, slider = sliders[k], live = on(P);
             const x = Number(s.get(P.x)) || 0, y = Number(s.get(P.y)) || 0;
             // the slider at the size nearest the setting; its text says the size itself (keyed by the place too: two
             // places can share a slider position with different sizes)
@@ -381,7 +396,7 @@ mgu.run({
             once(R + ':sizeText', P.target + ':' + size, () => ui.cells(R + '_SIZE', 0, { TextDescription: 'Size: ' + size + ' px' }));
             once(R + ':sizeStep', step, () => (slider && slider.setStepValue ? slider.setStepValue(step) : ui.cells(R + '_SIZE', 0, { Value: step })));
             once(R + ':pos', P.target + ':' + x + ',' + y, () => ui.text(R + '_POS', posText(x, y)));
-            ['_SIZE', '_LEFT', '_RIGHT', '_UP', '_DOWN'].concat(k === 'hud' ? ['_KEEP'] : []).forEach((n) => once('en:' + R + n, live, () => ui.enabled(R + n, live)));
+            ['_SIZE', '_LEFT', '_RIGHT', '_UP', '_DOWN'].concat(k === 'hud' ? ['_KEEP'] : ['_TARGET']).forEach((n) => once('en:' + R + n, live, () => ui.enabled(R + n, live)));
             const back = live && (x !== 0 || y !== 0);
             once('en:' + R + '_DEFAULT', back, () => ui.enabled(R + '_DEFAULT', back));
         }
@@ -390,8 +405,10 @@ mgu.run({
             if (!ui.isVisible('MAIN')) return;
             const show = Math.max(0, SHOW.indexOf(s.get('show'))), over = Math.max(0, OVER.indexOf(String(s.get('overspeed'))));
             const nolim = Math.max(0, NOLIMIT.indexOf(s.get('noLimit')));
+            const clTarget = Math.max(0, CL_TARGET.indexOf(s.get('clusterTarget') || 'auto'));
             const lim = limitText(engine);
             once('show', show, () => ui.selected('SL_SHOW', show));
+            once('clTarget', clTarget, () => ui.selected('SL_CL_TARGET', clTarget));
             once('over', over, () => ui.selected('SL_OVER', over));
             once('nolim', nolim, () => ui.selected('SL_NOLIMIT', nolim));
             const cams = Math.max(0, CAMS.indexOf(s.get('cameras')));
@@ -418,10 +435,11 @@ mgu.run({
 
         // the HMI moves a drop-down's choice and the slider itself: only the setting follows
         ui.onClick('SL_SHOW', (ev) => { const v = SHOW[ev.row]; if (v) { done.show = ev.row; s.set('show', v); } });
+        ui.onClick('SL_CL_TARGET', (ev) => { const v = CL_TARGET[ev.row]; if (v) { done.clTarget = ev.row; s.set('clusterTarget', v); } });
         ui.onClick('SL_OVER', (ev) => { const v = OVER[ev.row]; if (v != null) { done.over = ev.row; s.set('overspeed', v); } });
         ui.onClick('SL_NOLIMIT', (ev) => { const v = NOLIMIT[ev.row]; if (v) { done.nolim = ev.row; s.set('noLimit', v); } });
         ui.onClick('SL_CAMS', (ev) => { const v = CAMS[ev.row]; if (v) { done.cams = ev.row; s.set('cameras', v); } });
-        ui.onClick('SL_HUD_KEEP', () => { if (on(placeOf('hud'))) s.set('hudKeep', !s.get('hudKeep')); });
+        ui.onClick('SL_HUD_KEEP', () => { if (on(placeOf('hud', engine, s))) s.set('hudKeep', !s.get('hudKeep')); });
         // a correction of the road the car is on; off a road the drop-down goes back to what it showed
         ui.onClick('SL_FIX', (ev) => {
             const v = FIXV[ev.row];
@@ -440,9 +458,9 @@ mgu.run({
         ui.onClick('SL_QR_SHOW', () => { ui.open('SL_QR'); });
         ['hud', 'cluster'].forEach((k) => {
             const R = k === 'hud' ? 'SL_HUD' : 'SL_CL', slider = sliders[k];
-            if (slider && slider.on) slider.on('changed', (step) => { const P = placeOf(k), v = P.sizes[step]; if (v && on(P)) { done[R + ':sizeStep'] = step; s.set(P.size, v); } });
+            if (slider && slider.on) slider.on('changed', (step) => { const P = placeOf(k, engine, s), v = P.sizes[step]; if (v && on(P)) { done[R + ':sizeStep'] = step; s.set(P.size, v); } });
             const move = (dx, dy) => () => {
-                const P = placeOf(k);
+                const P = placeOf(k, engine, s);
                 if (!on(P)) return;
                 const B = room(P, s), x = Number(s.get(P.x)) || 0, y = Number(s.get(P.y)) || 0;
                 const nx = Math.round(Math.max(B.x0, Math.min(B.x1, x + dx * P.step))), ny = Math.round(Math.max(B.y0, Math.min(B.y1, y + dy * P.step)));
@@ -453,7 +471,7 @@ mgu.run({
             ui.onClick(R + '_RIGHT', move(1, 0));
             ui.onClick(R + '_UP', move(0, -1));
             ui.onClick(R + '_DOWN', move(0, 1));
-            ui.onClick(R + '_DEFAULT', () => { const P = placeOf(k); if (s.get(P.x)) s.set(P.x, 0); if (s.get(P.y)) s.set(P.y, 0); });
+            ui.onClick(R + '_DEFAULT', () => { const P = placeOf(k, engine, s); if (s.get(P.x)) s.set(P.x, 0); if (s.get(P.y)) s.set(P.y, 0); });
         });
         s.onChange(render);
         // the status rows: at most once a second, and only while the page is open
@@ -506,7 +524,7 @@ function qrScreen(ctx, engine) {
     ui.onVisible((name, v) => {
         if (name !== 'SL_QR') return;
         if (!v) { stop(); st.list = null; st.cv = null; return; }
-        const m = engine.meta || {}, keys = ['show', 'overspeed', 'noLimit', 'cameras', 'untagged', 'hudKeep', 'hudSize', 'clusterSize'];
+        const m = engine.meta || {}, keys = ['show', 'clusterTarget', 'overspeed', 'noLimit', 'cameras', 'untagged', 'hudKeep', 'hudSize', 'clusterSize'];
         log.info('report: ' + APP_ID + ' ' + ((ctx.spec && ctx.spec.version) || '') + ', map ' + (m.data || '-') + ' (' + (m.pieces || 0) + ' pieces), ' +
             engine.fixes.count + ' corrections, ' + (engine.active ? 'on' : 'idle') + ', ' + keys.map((k) => k + '=' + s.get(k)).join(' '));
         engine.logFixes();

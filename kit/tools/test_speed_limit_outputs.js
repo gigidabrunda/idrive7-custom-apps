@@ -60,7 +60,7 @@ function send(s, obj) {
     s.write(Buffer.concat([h, j]));
 }
 
-const settings = { v: { show: 'both', hudSize: 88, hudX: 0, hudY: 0, clusterSize: 110, clusterX: 0, clusterY: 0 }, get(k) { return this.v[k]; } };
+const settings = { v: { show: 'both', clusterTarget: 'auto', hudSize: 88, hudX: 0, hudY: 0, clusterSize: 110, clusterX: 0, clusterY: 0 }, get(k) { return this.v[k]; } };
 const log = { info() {}, warn() {}, error() {} };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
@@ -159,10 +159,88 @@ const ops = (op) => got.filter((g) => g.t === 'J' && g.m.op === op).map((g) => g
     await wait(100);
     check(got.filter((g) => g.t === 'F' && g.ref === hl.ref).length === framesNow + 1, '"---" again: nothing sent again');
 
+    // Cockpit+ FullView: map hosted onto panel (0x203)
+    let t = Date.now() + 20000;
+    out.update({ limit: 60, inferred: false, over: false }, t);
+    statusText = 'upload: cap 4000 KB/s\ntarget map: slot 0x100 scene 0x10004f0 1088x480: shown\nlayer 4 video of robertn_waze_cluster on map, content z 0: shown\n';
+    out.tick(t += 11000);
+    await wait(150);
+    const mapVisibleBeforeHost = ops('set').filter((m) => m.ref === mref && m.visible === 0).length;
+    send(client, { ev: 'host', target: 'map', into: 'panel', shown: 1, x: 144, y: 76, w: 1632, h: 540 });
+    await wait(150);
+    const panelLayers = ops('layer').filter((m) => m.target === 'panel');
+    const pl = panelLayers[0] || {};
+    check(panelLayers.length === 1 && pl.class === 'overlay' && pl.z === 30 && pl.contend === 0 && pl.w === 110 && pl.iw === 110,
+        'FullView host event: panel layer created (overlay, z=30, contend=0, 110x110)');
+    check(pl.x >= 0 && pl.x + 110 <= 1920 && pl.y >= 0 && pl.y + 110 <= 720,
+        'FullView panel layer inside 1920x720 (' + pl.x + ',' + pl.y + ')');
+    check(got.some((g) => g.t === 'F' && g.ref === pl.ref && g.bytes === 110 * 110 * 4),
+        'FullView panel pixels sent whole (110x110 RGBA)');
+    check(ops('set').filter((m) => m.ref === mref && m.visible === 0).length === mapVisibleBeforeHost + 1,
+        'FullView host event: previous map layer hidden');
+    check(out.diag().clusterTarget === 'panel' && out.diag().panelHosted === true,
+        'FullView host event: diag reports clusterTarget=panel and panelHosted=true');
+
+    // Ending host hides panel immediately when map is no longer active
+    statusText = 'upload: cap 4000 KB/s\n';
+    out.tick(t += 3500);
+    await wait(150);
+    const panelHiddenBefore = ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length;
+    send(client, { ev: 'host', target: 'map', into: '', shown: 0 });
+    await wait(150);
+    check(ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length === panelHiddenBefore + 1 && out.diag().clusterTarget === '',
+        'host ended: panel layer hidden immediately and clusterTarget cleared');
+
+    // Status-line host detection (Cockpit+ hosts map on panel; live)
+    statusText = 'upload: cap 4000 KB/s\ntarget panel: slot 0x203 scene 0x10004f8 1920x720: shown\nid7_cockpit_plus hosts map from its layers on panel at 1632x540+144+76 from 1088x360+0+50; live\nlayer 7 image of id7_cockpit_plus on panel, overlay z 12: shown\n';
+    const panelShownBefore = ops('set').filter((m) => m.ref === pl.ref && m.visible === 1).length;
+    out.tick(t += 11000);
+    await wait(150);
+    check(ops('set').filter((m) => m.ref === pl.ref && m.visible === 1).length === panelShownBefore + 1 && out.diag().clusterTarget === 'panel',
+        'status host line: panel layer shown again');
+
+    // Legacy FullView video on panel (without host line)
+    statusText = 'layer 4 video of robertn_waze_cluster on panel, content z 0: shown\n';
+    out.tick(t += 3500);
+    await wait(150);
+    check(out.diag().clusterTarget === 'panel' && out.diag().panel === 'sent',
+        'legacy video on panel: panel layer kept shown in auto mode');
+
+    // Non-video layer on panel without map host: hidden in auto, shown in explicit panel mode when another app is on panel, hidden when panel is empty
+    const panelHiddenNonVid = ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length;
+    statusText = 'layer 7 image of id7_cockpit_plus on panel, overlay z 12: shown\n';
+    out.tick(t += 3500);
+    await wait(150);
+    check(ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length === panelHiddenNonVid + 1 && out.diag().clusterTarget === '',
+        'non-video panel layer without host: hidden in auto mode');
+
+    settings.v.clusterTarget = 'panel';
+    const panelShownExplicit = ops('set').filter((m) => m.ref === pl.ref && m.visible === 1).length;
+    out.update({ limit: 60, inferred: false, over: false }, t);
+    await wait(150);
+    check(ops('set').filter((m) => m.ref === pl.ref && m.visible === 1).length === panelShownExplicit + 1 && out.diag().clusterTarget === 'panel',
+        'explicit panel mode: shown when another app uses panel');
+
+    const panelHiddenEmpty = ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length;
+    statusText = 'upload: cap 4000 KB/s\n';
+    out.tick(t += 3500);
+    await wait(150);
+    check(ops('set').filter((m) => m.ref === pl.ref && m.visible === 0).length === panelHiddenEmpty + 1 && out.diag().clusterTarget === '',
+        'explicit panel mode: hidden when no other app uses panel');
+
+    // Explicit map mode ignores hosted panel and uses map when mapBusy is true
+    settings.v.clusterTarget = 'map';
+    statusText = 'id7_cockpit_plus hosts map from its layers on panel at 1632x540+144+76 from 1088x360+0+50; live\nlayer 7 image of id7_cockpit_plus on panel, overlay z 12: shown\nlayer 4 video of robertn_waze_cluster on map, content z 0: shown\n';
+    const mapShownExplicit = ops('set').filter((m) => m.ref === mref && m.visible === 1).length;
+    out.tick(t += 11000);
+    await wait(150);
+    check(out.diag().clusterTarget === 'map' && ops('set').filter((m) => m.ref === mref && m.visible === 1).length === mapShownExplicit + 1 && out.diag().panel === 'hidden',
+        'explicit map mode: uses map and keeps panel hidden even when map is hosted on panel');
+
     out.stop();
     await wait(200);
     // (cluster-render removes a client's layers with its connection: the close is what gives the HUD and map back)
-    check(closed && out.diag().hud === 'none' && out.diag().map === 'none', 'stop(): connection closed, no layers kept');
+    check(closed && out.diag().hud === 'none' && out.diag().map === 'none' && out.diag().panel === 'none', 'stop(): connection closed, no layers kept');
     server.close();
     if (fails) { console.log('\n' + fails + ' failed'); process.exit(1); }
     console.log('\nok');

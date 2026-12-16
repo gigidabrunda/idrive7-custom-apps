@@ -2,7 +2,7 @@
   "id": "speed_limit",
   "title": "Speed Limit",
   "description": "The speed limit of the road you're on, on the cluster's map and the head-up display, from an offline OpenStreetMap map of Georgia. Read-only.",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "vendor": "custom",
   "loggingId": "OASL",
   "iconGlyph": "60",
@@ -142,6 +142,16 @@
           "text",
           "SL_CL",
           "Cluster sign: -"
+        ],
+        [
+          "dropdown",
+          "SL_CL_TARGET",
+          "Cluster mode",
+          [
+            "Auto",
+            "Native map",
+            "FullView (panel)"
+          ]
         ],
         [
           "slider",
@@ -450,6 +460,27 @@
       "type": "number",
       "unit": "px",
       "default": 0,
+      "hidden": true
+    },
+    {
+      "key": "clusterTarget",
+      "label": "Cluster mode",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto"
+        ],
+        [
+          "map",
+          "Native map"
+        ],
+        [
+          "panel",
+          "FullView (panel)"
+        ]
+      ],
       "hidden": true
     },
     {

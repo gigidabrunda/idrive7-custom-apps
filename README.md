@@ -2,6 +2,14 @@
 
 Three apps for BMW iDrive 7 head units (MGU), installed through the [MGU Store](https://github.com/robertnisipeanu/mgu-store). They run on the app runtime and GPU renderer from [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps).
 
+## Fork Changes (`gigidabrunda/idrive7-custom-apps`)
+
+Forked from [`hexlay/idrive7-custom-apps`](https://github.com/hexlay/idrive7-custom-apps) (`Speed Limit` `1.0.14` vs upstream `1.0.13`):
+
+- **Cockpit+ FullView Cluster Compatibility (upstream #8)**: Renders the Speed Limit sign on the `panel` (`0x203`, `1920x720`) target with `class: 'overlay'`, `z: 30`, `contend: 0`, and `yield: 1`, positioned at `(760, 530)` by default so it stays clear of Cockpit+'s speedometer, turn card, ETA pill, right-wing widget, and center car arrow.
+- **Automatic FullView Detection (`host` events + `status`)**: Forwards `cluster-render` `host` events (`crclient.js`) and parses live `hosts map ... on panel` and panel `video` lines (`outputs.js`), switching seamlessly between native `map` (`0x100`) and FullView `panel` (`0x203`) and hiding the `panel` layer immediately when FullView stops or yields — without ever taking `panel` from BMW's stock trip/BC when idle.
+- **Configurable `Cluster mode` Setting (`clusterTarget`)**: Adds a **Cluster mode** dropdown (`Auto` default, `Native map`, `FullView (panel)`) under **Cluster** in the Speed Limit menu, with `1920x720` movement bounds and `(FullView)` status indication.
+
 | App | Version | Internet | Reads from the car |
 | :--- | :---: | :---: | :--- |
 | [Spotify](#spotify) | 2.0.0 | Yes | Nothing |
@@ -10,7 +18,7 @@ Three apps for BMW iDrive 7 head units (MGU), installed through the [MGU Store](
 
 ## Install
 
-1. In the car, open **MGU Store > Sources > Add source** and enter `hexlay/idrive7-custom-apps`.
+1. In the car, open **MGU Store > Sources > Add source** and enter `gigidabrunda/idrive7-custom-apps`.
 2. For Spotify and M-Copilot, add `cauliflowermossgrape/idrive7-apps` as a source too, and install the renderer (`idrive7-renderd`) and the controller gate (`mgu-inputgate`) from it. Most cars that run these apps already have them. Speed Limit needs neither.
 3. Install the apps. New versions show up in the store.
 
